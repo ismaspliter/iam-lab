@@ -59,6 +59,7 @@ function json(data, status = 200, extra = {}) {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...extra,
     },
   });
@@ -263,7 +264,9 @@ async function token(request, url, env) {
 async function userinfo(request, url, env) {
   const auth = request.headers.get("authorization") || "";
   const m = auth.match(/^Bearer\s+(.+)$/i);
-  const challenge = (err, desc) => ({ "www-authenticate": `Bearer error="${err}", error_description="${desc}"` });
+  // La razón puede incluir texto del token (alg, typ): se limpia para no romper la cabecera.
+  const clean = (s) => String(s).replace(/["\\\x00-\x1f\x7f]/g, "");
+  const challenge = (err, desc) => ({ "www-authenticate": `Bearer error="${err}", error_description="${clean(desc)}"` });
   if (!m) return json({ error: "invalid_token", error_description: "Falta el token Bearer" }, 401, challenge("invalid_request", "Falta el token"));
   const v = await verifyJwt(env, m[1], "at+jwt");
   if (!v.ok) return json({ error: "invalid_token", error_description: `Token no válido (${v.reason})` }, 401, challenge("invalid_token", v.reason));
@@ -288,6 +291,8 @@ function htmlPage(title, body, status = 200, formTargets = []) {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
         "content-security-policy": `default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https://spliter.dev; frame-ancestors 'none'; form-action ${formAction}`,
       },
     }
@@ -298,8 +303,13 @@ function errorBody(message) {
   return `<p class="as-kicker">Servidor de autorización</p><h1>Solicitud rechazada</h1><p>${escapeHtml(message)}</p><p class="as-note">Cuando el problema está en <code>client_id</code> o <code>redirect_uri</code>, el servidor no redirige de vuelta: no puede fiarse de a dónde mandar al usuario. Por eso ves este error aquí y no en la aplicación.</p><p><a class="btn" href="/">Volver al laboratorio</a></p>`;
 }
 
+// Solo se reenvían los parámetros OAuth de la petición. Las respuestas del usuario
+// (decision, login_user, mfa) salen del formulario, nunca de la URL: si no, un enlace
+// preparado podría fijarlas y "Rechazar" acabaría concediendo el acceso.
+const FORWARDED_PARAMS = ["response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"];
+
 function consentBody(p, scopes, client) {
-  const hidden = [...p.entries()].map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("");
+  const hidden = [...p.entries()].filter(([k]) => FORWARDED_PARAMS.includes(k)).map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("");
   const labels = { openid: "Saber quién eres (identificador)", profile: "Tu nombre", email: "Tu correo electrónico" };
   const items = scopes.map((s) => `<li><code>${escapeHtml(s)}</code> ${escapeHtml(labels[s] || s)}</li>`).join("");
   const users = USERS.map(

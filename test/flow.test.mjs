@@ -187,3 +187,21 @@ test("CSP del consentimiento permite redirigir al cliente registrado", async () 
   const q2 = new URLSearchParams({ response_type: "code", client_id: "lab-spa", redirect_uri: ORIGIN + "/", scope: "openid", code_challenge: "x".repeat(43), code_challenge_method: "S256" });
   assert.match((await call("/as/authorize?" + q2)).headers.get("content-security-policy"), /form-action 'self' https:\/\/lab\.example/);
 });
+
+test("la URL no puede fijar decision, login_user ni mfa en el consentimiento", async () => {
+  const q = new URLSearchParams({
+    response_type: "code", client_id: "authz-lab", redirect_uri: AUTHZ_REDIRECT, scope: "openid", state: "st",
+    code_challenge: "x".repeat(43), code_challenge_method: "S256", decision: "allow", login_user: "usr_ana", mfa: "on",
+  });
+  const html = await (await call("/as/authorize?" + q)).text();
+  assert.doesNotMatch(html, /type="hidden" name="(decision|login_user|mfa)"/);
+  assert.match(html, /type="hidden" name="state" value="st"/);
+});
+
+test("WWW-Authenticate no refleja comillas del token", async () => {
+  const b64 = (o) => _internal.b64url(new TextEncoder().encode(JSON.stringify(o)));
+  const forged = `${b64({ alg: 'x", error="otro', typ: "at+jwt" })}.${b64({ sub: "a" })}.AAAA`;
+  const res = await call("/as/userinfo", { headers: { authorization: `Bearer ${forged}` } });
+  assert.equal(res.status, 401);
+  assert.equal((res.headers.get("www-authenticate").match(/"/g) || []).length, 4);
+});

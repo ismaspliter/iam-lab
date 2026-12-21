@@ -205,3 +205,16 @@ test("WWW-Authenticate no refleja comillas del token", async () => {
   assert.equal(res.status, 401);
   assert.equal((res.headers.get("www-authenticate").match(/"/g) || []).length, 4);
 });
+
+test("las respuestas del Worker llevan HSTS y la CSP del consentimiento bloquea scripts y <base>", async () => {
+  const challenge = await _internal.s256(rand());
+  const qs = new URLSearchParams({ response_type: "code", client_id: "lab-spa", redirect_uri: ORIGIN + "/", scope: "openid", code_challenge: challenge, code_challenge_method: "S256" });
+  const page = await call("/as/authorize?" + qs);
+  assert.match(page.headers.get("strict-transport-security"), /max-age=63072000/);
+  const csp = page.headers.get("content-security-policy");
+  assert.match(csp, /script-src 'none'/);
+  assert.match(csp, /base-uri 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  const disc = await call("/.well-known/openid-configuration");
+  assert.match(disc.headers.get("strict-transport-security"), /includeSubDomains/);
+});

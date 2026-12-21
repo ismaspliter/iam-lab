@@ -53,6 +53,9 @@ function b64urlDecode(str) {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+// Las respuestas del Worker no pasan por public/_headers: HSTS se pone aquí también.
+const HSTS = "max-age=63072000; includeSubDomains; preload";
+
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -60,6 +63,7 @@ function json(data, status = 200, extra = {}) {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "strict-transport-security": HSTS,
       ...extra,
     },
   });
@@ -293,7 +297,8 @@ function htmlPage(title, body, status = 200, formTargets = []) {
         "x-frame-options": "DENY",
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-        "content-security-policy": `default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https://spliter.dev; frame-ancestors 'none'; form-action ${formAction}`,
+        "strict-transport-security": HSTS,
+        "content-security-policy": `default-src 'self'; script-src 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https://spliter.dev; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action ${formAction}`,
       },
     }
   );

@@ -28,6 +28,8 @@ const USERS = [
   { sub: "usr_elena", name: "Elena Vidal", given_name: "Elena", family_name: "Vidal", email: "elena@lab.spliter.dev", role: "Desarrolladora en Tarjetas" },
   { sub: "usr_david", name: "David León", given_name: "David", family_name: "León", email: "david@lab.spliter.dev", role: "Auditor" },
 ];
+// Object.hasOwn: "constructor" o "__proto__" no son clientes, aunque existan en el prototipo.
+const clientById = (id) => (Object.hasOwn(CLIENTS, id) ? CLIENTS[id] : undefined);
 const DEMO_USER = USERS[0];
 const userBySub = (sub) => USERS.find((u) => u.sub === sub);
 
@@ -120,20 +122,22 @@ async function signJwt(env, payload, typ = "JWT") {
 async function verifyJwt(env, token, expectedTyp) {
   const parts = String(token || "").split(".");
   if (parts.length !== 3) return { ok: false, reason: "formato no válido" };
-  let header, payload;
+  let header, payload, signature;
   try {
     header = JSON.parse(dec.decode(b64urlDecode(parts[0])));
     payload = JSON.parse(dec.decode(b64urlDecode(parts[1])));
+    signature = b64urlDecode(parts[2]);
   } catch {
     return { ok: false, reason: "no se puede decodificar" };
   }
+  if (!header || !payload) return { ok: false, reason: "formato no válido" };
   if (header.alg !== "ES256") return { ok: false, reason: `algoritmo no permitido: ${header.alg}` };
   if (expectedTyp && header.typ !== expectedTyp) return { ok: false, reason: `tipo inesperado: ${header.typ}` };
   const { publicKey } = await getKeys(env);
   const valid = await crypto.subtle.verify(
     { name: "ECDSA", hash: "SHA-256" },
     publicKey,
-    b64urlDecode(parts[2]),
+    signature,
     enc.encode(`${parts[0]}.${parts[1]}`)
   );
   if (!valid) return { ok: false, reason: "firma no válida" };
@@ -167,7 +171,7 @@ function discovery(origin) {
 
 function validateAuthorizeParams(p, origin, env) {
   // Errores que NO se pueden devolver al cliente por redirección (RFC 6749 §4.1.2.1):
-  const client = CLIENTS[p.get("client_id")];
+  const client = clientById(p.get("client_id"));
   if (!client) return { fatal: `client_id desconocido: "${p.get("client_id") || ""}"` };
   const allowed = client.redirects(origin, env);
   if (!allowed.includes(p.get("redirect_uri")))
@@ -189,6 +193,10 @@ function redirectWith(redirectUri, params) {
 }
 
 async function authorize(request, url, env) {
+  // Cualquier otro método (HEAD, PUT…) leería la respuesta del usuario de la URL y se
+  // saltaría la pantalla de consentimiento.
+  if (request.method !== "GET" && request.method !== "POST")
+    return json({ error: "invalid_request", error_description: "Usa GET o POST" }, 405, { allow: "GET, POST" });
   const origin = url.origin;
   const p = request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
   const check = validateAuthorizeParams(p, origin, env);
@@ -235,7 +243,7 @@ async function token(request, url, env) {
   const p = new URLSearchParams(await request.text());
   if (p.get("grant_type") !== "authorization_code") return oauthError("unsupported_grant_type", "Solo se admite authorization_code");
   const clientId = p.get("client_id");
-  if (!CLIENTS[clientId]) return oauthError("invalid_client", "client_id desconocido", 401);
+  if (!clientById(clientId)) return oauthError("invalid_client", "client_id desconocido", 401);
 
   const v = await verifyJwt(env, p.get("code"), "authz-code");
   if (!v.ok) return oauthError("invalid_grant", `Código de autorización no válido (${v.reason})`);

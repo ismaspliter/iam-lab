@@ -218,3 +218,28 @@ test("las respuestas del Worker llevan HSTS y la CSP del consentimiento bloquea 
   const disc = await call("/.well-known/openid-configuration");
   assert.match(disc.headers.get("strict-transport-security"), /includeSubDomains/);
 });
+
+test("HEAD y PUT en /as/authorize no se saltan el consentimiento", async () => {
+  const q = new URLSearchParams({ response_type: "code", client_id: "lab-spa", redirect_uri: ORIGIN + "/", scope: "openid", code_challenge: "x".repeat(43), code_challenge_method: "S256", decision: "allow" });
+  for (const method of ["HEAD", "PUT"]) {
+    const res = await call("/as/authorize?" + q, { method });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get("location"), null);
+  }
+});
+
+test("un client_id heredado del prototipo se trata como desconocido", async () => {
+  for (const id of ["constructor", "__proto__"]) {
+    assert.equal((await call("/as/authorize?client_id=" + id)).status, 400);
+    const body = new URLSearchParams({ grant_type: "authorization_code", client_id: id });
+    assert.equal((await call("/as/token", { method: "POST", body })).status, 401);
+  }
+});
+
+test("un token mal formado devuelve 401, no 500", async () => {
+  const part = (o) => _internal.b64url(new TextEncoder().encode(JSON.stringify(o)));
+  for (const t of [`${part({ alg: "ES256", typ: "at+jwt" })}.${part({})}.%%%`, `${part(null)}.${part({})}.aa`]) {
+    const res = await call("/as/userinfo", { headers: { authorization: `Bearer ${t}` } });
+    assert.equal(res.status, 401);
+  }
+});
